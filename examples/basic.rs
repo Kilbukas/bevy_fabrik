@@ -1,5 +1,5 @@
 use bevy::prelude::*;
-use bevy::transform::TransformSystem;
+use bevy::transform::TransformSystems;
 
 use bevy_fabrik::*;
 
@@ -17,7 +17,7 @@ fn main() {
         // IkChain needs GlobalTransforms for initialization, so it's added after transform propagation.
         .add_systems(
             PostStartup,
-            ik_setup.after(TransformSystem::TransformPropagate),
+            ik_setup.after(TransformSystems::Propagate),
         )
         .add_systems(Update, (move_target, update_chain_target))
         .run();
@@ -72,7 +72,7 @@ fn setup(
 }
 
 fn ik_setup(mut commands: Commands, query: Query<Entity, With<IkTailMarker>>) {
-    if let Ok(tail) = query.get_single() {
+    if let Ok(tail) = query.single() {
         commands
             .entity(tail)
             .insert(IkChain::new(SEGMENT_COUNT + 1));
@@ -98,7 +98,7 @@ fn update_chain_target(
     mut chain_query: Query<&mut IkChain>,
     target_query: Query<&GlobalTransform, With<IkTarget>>,
 ) {
-    if let Ok(target) = target_query.get_single() {
+    if let Ok(target) = target_query.single() {
         for mut chain in chain_query.iter_mut() {
             chain.target = target.translation();
         }

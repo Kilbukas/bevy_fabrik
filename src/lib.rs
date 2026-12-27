@@ -8,19 +8,24 @@ mod constraint;
 mod util;
 
 use bevy::prelude::*;
-use bevy::transform::TransformSystem;
+use bevy::transform::TransformSystems;
 
 pub use crate::chain::IkChain;
 pub use crate::constraint::{SwingConstraint, TwistConstraint};
 
 fn ik_solve(
     mut chain_query: Query<(Entity, &mut IkChain)>,
-    mut constraint_query: Query<(Option<&SwingConstraint>, Option<&TwistConstraint>)>,
-    mut transform_query: Query<(Option<&Parent>, &mut Transform, &GlobalTransform)>,
+    mut link_query: Query<(
+        Option<&ChildOf>,
+        &mut Transform,
+        &GlobalTransform,
+        Option<&SwingConstraint>,
+        Option<&TwistConstraint>,
+    )>,
 ) {
     // TODO: Multi-chain structures
     for (entity, chain) in chain_query.iter_mut() {
-        if let Err(e) = chain.solve(&entity, &mut constraint_query, &mut transform_query) {
+        if let Err(e) = chain.solve(&entity, &mut link_query) {
             warn!("Failed to solve IK chain: {:?}", e);
         }
     }
@@ -45,7 +50,7 @@ impl Plugin for InverseKinematicsPlugin {
             .register_type::<TwistConstraint>()
             .add_systems(PostUpdate, (
                 ik_solve,
-            ).after(TransformSystem::TransformPropagate).in_set(IkSystem::Solve)
+            ).after(TransformSystems::Propagate).in_set(IkSystem::Solve)
         );
     }
 }

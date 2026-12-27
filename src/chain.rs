@@ -1,8 +1,8 @@
 use bevy::{
     ecs::{
-        component::{ComponentHooks, ComponentId, StorageType},
+        component::{Mutable, StorageType},
+        lifecycle::{ComponentHook, HookContext},
         query::QueryEntityError,
-        system::QueryLens,
         world::DeferredWorld,
     },
     math::{Affine3A, Vec3A},
@@ -39,7 +39,7 @@ impl core::fmt::Debug for IkChainError {
     }
 }
 
-impl From<QueryEntityError<'_>> for IkChainError {
+impl From<QueryEntityError> for IkChainError {
     fn from(_: QueryEntityError) -> Self {
         Self::IkComponentQueryError
     }
@@ -72,9 +72,10 @@ pub struct IkChain {
 
 impl Component for IkChain {
     const STORAGE_TYPE: StorageType = StorageType::Table;
+    type Mutability = Mutable;
 
-    fn register_component_hooks(hooks: &mut ComponentHooks) {
-        hooks.on_insert(ik_chain_insert_hook);
+    fn on_add() -> Option<ComponentHook> {
+        Some(ik_chain_insert_hook)
     }
 }
 
@@ -97,28 +98,35 @@ impl IkChain {
     pub(crate) fn solve(
         &self,
         entity: &Entity,
-        constraint_query: &mut Query<(Option<&SwingConstraint>, Option<&TwistConstraint>)>,
-        transform_query: &mut Query<(Option<&Parent>, &mut Transform, &GlobalTransform)>,
+        query: &mut Query<(
+            Option<&ChildOf>,
+            &mut Transform,
+            &GlobalTransform,
+            Option<&SwingConstraint>,
+            Option<&TwistConstraint>,
+        )>,
     ) -> Result<(), IkChainError> {
         if !self.enabled {
             return Ok(());
         }
 
-        let dist = transform_query
+        let dist = query
             .get(*entity)
-            .map(|(_, _, gt)| gt.translation().distance_squared(self.target))?;
+            .map(|(_, _, gt, _, _)| gt.translation().distance_squared(self.target))?;
 
         if dist < self.threshold {
             return Ok(());
         }
 
+        /*
         let mut constraint_lens: QueryLens<(
-            Option<&Parent>,
+            Option<&ChildOf>,
             &GlobalTransform,
             Option<&SwingConstraint>,
             Option<&TwistConstraint>,
         )> = constraint_query.join_filtered(transform_query);
         let lens_query = constraint_lens.query();
+        */
 
         // Collect joint data. Index 0 = end effector (tip), last = root.
         let mut joints: Vec<JointData> = Vec::with_capacity(self.joint_count);
@@ -126,8 +134,8 @@ impl IkChain {
         let mut current_joint = *entity;
 
         for i in 0..self.joint_count {
-            let (parent, global_transform, swing_constraint, twist_constraint) =
-                lens_query.get(current_joint)?;
+            let (parent, _, global_transform, swing_constraint, twist_constraint) =
+                query.get(current_joint)?;
 
             let transform = global_transform.compute_transform();
 
@@ -142,7 +150,7 @@ impl IkChain {
             // Compute the forward axis: direction from parent to this joint in
             // parent's local space.
             let forward_axis = if i < self.joint_count - 1 {
-                let local_transform = transform_query.get(current_joint).map(|(_, t, _)| t)?;
+                let local_transform = query.get(current_joint).map(|(_, t, _, _, _)| t)?;
                 local_transform.translation.normalize_or(BONE_AXIS)
             } else {
                 BONE_AXIS
@@ -163,7 +171,7 @@ impl IkChain {
 
             // Move to parent
             if i < self.joint_count - 1 {
-                current_joint = **parent.unwrap();
+                current_joint = parent.unwrap().0;
             }
         }
 
@@ -181,7 +189,7 @@ impl IkChain {
         // joints[0] = end effector, joints[last] = root.
         let mut current_joint = *entity;
         for i in 0..self.joint_count - 1 {
-            let (parent, mut transform, _) = transform_query.get_mut(current_joint)?;
+            let (parent, mut transform, _, _, _) = query.get_mut(current_joint)?;
 
             // Convert world-space position/rotation to local space relative to parent.
             // Parent in the chain is joints[i+1].
@@ -201,7 +209,7 @@ impl IkChain {
             transform.translation = local.translation;
             transform.rotation = local.rotation;
 
-            current_joint = **parent.unwrap();
+            current_joint = parent.unwrap().0;
         }
 
         Ok(())
@@ -280,7 +288,9 @@ fn apply_constraints(
     joint.rotation = rotation_global * swing * twist;
 }
 
-fn ik_chain_insert_hook(mut world: DeferredWorld, entity: Entity, _component_id: ComponentId) {
+fn ik_chain_insert_hook(mut world: DeferredWorld, hook_ctx: HookContext) {
+    let entity = hook_ctx.entity;
+
     let joint_count = { world.get::<IkChain>(entity).unwrap().joint_count };
 
     if joint_count < 2 {
@@ -292,13 +302,13 @@ fn ik_chain_insert_hook(mut world: DeferredWorld, entity: Entity, _component_id:
 
     for _ in 1..joint_count {
         let joint = {
-            let Some(joint) = world.get::<Parent>(tail) else {
+            let Some(joint) = world.get::<ChildOf>(tail) else {
                 panic!(
                     "Parent not found for entity {:?} while building IK chain (length {:?})",
                     tail, joint_count
                 );
             };
-            **joint
+            joint.0
         };
 
         let joint_pos = {

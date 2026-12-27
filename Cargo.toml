@@ -11,14 +11,16 @@ readme = "README.md"
 repository = "https://github.com/Kilbukas/bevy_fabrik"
 
 [dependencies]
-bevy = { version = "0.15", default-features = false }
+bevy = { version = "0.20", default-features = false, features = ["bevy_log", "zstd_rust"] }
 
 [dev-dependencies]
-bevy = { version = "0.15", default-features = false, features = [
+bevy = { version = "0.20", default-features = false, features = [
     "bevy_winit",
     "bevy_pbr",
+    "bevy_log",
     "tonemapping_luts",
     "wayland",
+    "zstd_rust",
 ] }
 
 [lints.clippy]
